@@ -48,6 +48,7 @@ class ContactImportTaskletTest {
     private ExecutorService prefetch;
     private ContactImportTasklet tasklet;
     private StepExecution step;
+    private ChunkContext chunkContext;
 
     @BeforeEach
     void setUp() {
@@ -55,6 +56,7 @@ class ContactImportTaskletTest {
         prefetch = Executors.newFixedThreadPool(2);
         tasklet = new ContactImportTasklet(client, prefetch, persistence, connections);
         step = MetaDataInstanceFactory.createStepExecution(parameters(42L));
+        chunkContext = new ChunkContext(new StepContext(step));
         when(connections.findById(42L)).thenReturn(Optional.of(connection));
     }
 
@@ -73,7 +75,7 @@ class ContactImportTaskletTest {
                 .thenReturn(ImportOutcome.IMPORTED, ImportOutcome.SKIPPED, ImportOutcome.INVALID_EXTERNAL_ID,
                         ImportOutcome.INVALID_CONTACT, ImportOutcome.FAILED, ImportOutcome.IMPORTED);
 
-        assertEquals(RepeatStatus.FINISHED, execute());
+        assertEquals(RepeatStatus.FINISHED, executeThreePages());
 
         ExecutionContext context = step.getExecutionContext();
         assertEquals(6L, context.getLong("counts.FETCHED"));
@@ -97,7 +99,7 @@ class ContactImportTaskletTest {
     void emptyTerminalPageFinishesWithZeroCounts() throws Exception {
         when(client.fetchPage(CrmSource.SALESFORCE, null)).thenReturn(page(null));
 
-        assertEquals(RepeatStatus.FINISHED, execute());
+        assertEquals(RepeatStatus.FINISHED, executePage());
 
         assertEquals(0L, step.getExecutionContext().getLong("counts.FETCHED"));
         for (ImportOutcome outcome : ImportOutcome.values()) {
@@ -141,7 +143,7 @@ class ContactImportTaskletTest {
 
         ExecutorService caller = Executors.newSingleThreadExecutor();
         try {
-            Future<RepeatStatus> result = caller.submit(this::execute);
+            Future<RepeatStatus> result = caller.submit(this::executeThreePages);
             assertTrue(secondFetched.await(5, SECONDS), "Page two was not fetched during page one persistence");
             verify(client, never()).fetchPage(CrmSource.SALESFORCE, "page-3");
             verify(persistence, never()).importContact(connection, contact("two"));
@@ -166,13 +168,14 @@ class ContactImportTaskletTest {
     }
 
     @Test
-    void subsequentRetrievalFailureEscapesInsteadOfReturningFinished() {
+    void subsequentRetrievalFailureEscapesInsteadOfReturningFinished() throws Exception {
         ImportRequestFailedException cause = new ImportRequestFailedException("Page two unavailable");
         when(client.fetchPage(CrmSource.SALESFORCE, null)).thenReturn(page("page-2", "one"));
         when(client.fetchPage(CrmSource.SALESFORCE, "page-2")).thenThrow(cause);
         when(persistence.importContact(connection, contact("one"))).thenReturn(ImportOutcome.IMPORTED);
 
-        ExecutionException failure = assertThrows(ExecutionException.class, this::execute);
+        assertEquals(RepeatStatus.CONTINUABLE, executePage());
+        ExecutionException failure = assertThrows(ExecutionException.class, this::executePage);
 
         assertSame(cause, failure.getCause());
         verify(persistence).importContact(connection, contact("one"));
@@ -185,12 +188,18 @@ class ContactImportTaskletTest {
         DataAccessResourceFailureException cause = new DataAccessResourceFailureException("Database unavailable");
         when(persistence.importContact(connection, contact("one"))).thenThrow(cause);
 
-        assertSame(cause, assertThrows(DataAccessResourceFailureException.class, this::execute));
+        assertSame(cause, assertThrows(DataAccessResourceFailureException.class, this::executePage));
 
         verify(persistence, never()).importContact(connection, contact("two"));
     }
 
-    private RepeatStatus execute() throws Exception {
-        return tasklet.execute(new StepContribution(step), new ChunkContext(new StepContext(step)));
+    private RepeatStatus executeThreePages() throws Exception {
+        assertEquals(RepeatStatus.CONTINUABLE, executePage());
+        assertEquals(RepeatStatus.CONTINUABLE, executePage());
+        return executePage();
+    }
+
+    private RepeatStatus executePage() throws Exception {
+        return tasklet.execute(new StepContribution(step), chunkContext);
     }
 }
