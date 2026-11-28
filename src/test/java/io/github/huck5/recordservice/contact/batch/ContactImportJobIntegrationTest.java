@@ -3,10 +3,13 @@ package io.github.huck5.recordservice.contact.batch;
 import io.github.huck5.recordservice.CrmSource;
 import io.github.huck5.recordservice.contact.client.ContactImportClient;
 import io.github.huck5.recordservice.contact.entity.Contact;
+import io.github.huck5.recordservice.contact.entity.CrmContactLink;
 import io.github.huck5.recordservice.contact.exception.ImportRequestFailedException;
 import io.github.huck5.recordservice.contact.repository.ContactRepository;
 import io.github.huck5.recordservice.contact.repository.CrmConnectionRepository;
 import io.github.huck5.recordservice.contact.repository.CrmContactLinkRepository;
+import io.github.huck5.recordservice.contact.service.ContactImportJobService;
+import io.github.huck5.recordservice.contact.service.ContactImportPersistenceService;
 import io.github.huck5.recordservice.support.ContactImportFixtures;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,11 +27,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -37,17 +44,29 @@ import static org.mockito.Mockito.*;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
 class ContactImportJobIntegrationTest {
-    @Container @ServiceConnection
+    @Container
+    @ServiceConnection
     static final MySQLContainer mysql = new MySQLContainer("mysql:8.4");
 
-    @Autowired private JobOperator operator;
-    @Autowired @Qualifier("contactImportJob") private Job job;
-    @Autowired private JobRepository jobs;
-    @Autowired private ContactRepository contacts;
-    @Autowired private CrmContactLinkRepository links;
-    @Autowired private CrmConnectionRepository connections;
-    @MockitoBean private ContactImportClient client;
+    @Autowired
+    private JobOperator operator;
+    @Autowired
+    @Qualifier("contactImportJob")
+    private Job job;
+    @Autowired
+    private JobRepository jobs;
+    @Autowired
+    private ContactRepository contacts;
+    @Autowired
+    private CrmContactLinkRepository links;
+    @Autowired
+    private CrmConnectionRepository connections;
+    @MockitoBean
+    private ContactImportClient client;
+    @MockitoSpyBean
+    private ContactImportPersistenceService persistence;
     private JobParameters parameters;
+    private String importId;
 
     @BeforeEach
     void clearImports() {
@@ -57,6 +76,7 @@ class ContactImportJobIntegrationTest {
                 .orElseThrow()
                 .getId();
         parameters = ContactImportFixtures.parameters(connectionId);
+        importId = parameters.getString(ContactImportJobService.IMPORT_ID);
     }
 
     @Test
@@ -129,6 +149,49 @@ class ContactImportJobIntegrationTest {
                 () -> assertEquals(2, counts.getLong("counts.FETCHED")),
                 () -> assertEquals(2, counts.getLong("counts.IMPORTED")),
                 () -> assertEquals(0, counts.getLong("counts.SKIPPED")));
+    }
+
+    @Test
+    void restartAfterMidPageFailurePreservesImportedTotalsAndLocalEdits() throws Exception {
+        when(client.fetchPage(CrmSource.SALESFORCE, null))
+                .thenReturn(ContactImportFixtures.page(null, "one", "two"));
+
+        DataAccessResourceFailureException failure =
+                new DataAccessResourceFailureException("Interrupted before writing contact two");
+        doThrow(failure).doCallRealMethod().when(persistence)
+                .importContact(any(), argThat(incoming -> "two".equals(incoming.getExternalId())), eq(importId));
+
+        JobExecution failed = operator.start(job, parameters);
+
+        assertSavedStatus(failed, BatchStatus.FAILED);
+        assertTrue(failed.getAllFailureExceptions().stream().anyMatch(t -> causedBy(t, failure)));
+        assertEquals(1L, contacts.count());
+        assertEquals(1L, links.count());
+
+        CrmContactLink firstLink = links.findAll().getFirst();
+        assertEquals("one", firstLink.getExternalId());
+        Contact first = contacts.findById(firstLink.getContact().getId()).orElseThrow();
+        first.setEmail("local-edit@example.com");
+        contacts.saveAndFlush(first);
+
+        JobExecution restarted = operator.start(job, parameters);
+
+        assertSavedStatus(restarted, BatchStatus.COMPLETED);
+        assertEquals(failed.getJobInstanceId(), restarted.getJobInstanceId());
+        assertNotEquals(failed.getId(), restarted.getId());
+        assertEquals(2L, contacts.count());
+        assertEquals(List.of("one", "two"), links.findAll().stream()
+                .map(CrmContactLink::getExternalId)
+                .sorted()
+                .toList());
+        assertEquals("local-edit@example.com",
+                contacts.findById(first.getId()).orElseThrow().getEmail());
+
+        ExecutionContext counts = savedCounts(restarted);
+        assertAll(
+                () -> assertEquals(2L, counts.getLong("counts.FETCHED"), "fetched"),
+                () -> assertEquals(2L, counts.getLong("counts.IMPORTED"), "imported"),
+                () -> assertEquals(0L, counts.getLong("counts.SKIPPED"), "skipped"));
     }
 
     private void assertSavedStatus(JobExecution execution, BatchStatus expected) {

@@ -20,6 +20,7 @@ import org.springframework.batch.core.job.Job;
 import org.springframework.batch.core.job.JobExecution;
 import org.springframework.batch.core.job.parameters.JobParameters;
 import org.springframework.batch.core.launch.JobOperator;
+import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.StepExecution;
 import org.springframework.batch.infrastructure.item.ExecutionContext;
 import org.springframework.batch.test.MetaDataInstanceFactory;
@@ -37,13 +38,14 @@ import static org.mockito.Mockito.*;
 class ContactImportJobServiceTest {
     @Mock private CrmConnectionRepository connections;
     @Mock private JobOperator operator;
+    @Mock private JobRepository repository;
     @Mock private Job job;
     @Mock private CrmConnection connection;
     private ContactImportJobService service;
 
     @BeforeEach
     void setUp() {
-        service = new ContactImportJobService(connections, operator, job);
+        service = new ContactImportJobService(connections, operator, repository, job);
     }
 
     @ParameterizedTest

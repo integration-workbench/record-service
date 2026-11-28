@@ -32,6 +32,8 @@ import static org.junit.jupiter.api.Assertions.*;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
 class ContactImportPersistenceServiceIntegrationTest {
+    private static final String TEST_IMPORT_ID = "00000000-0000-0000-0000-000000000001";
+
     @Container @ServiceConnection
     static final MySQLContainer mysql = new MySQLContainer("mysql:8.4");
 
@@ -51,7 +53,7 @@ class ContactImportPersistenceServiceIntegrationTest {
 
     @Test
     void createsContactAndLinkThenSkipsDuplicateWithoutOverwritingLocalEdits() {
-        assertEquals(ImportOutcome.IMPORTED, persistence.importContact(connection, contact("one")));
+        assertEquals(ImportOutcome.IMPORTED, persistence.importContact(connection, contact("one"), TEST_IMPORT_ID));
         CrmContactLink link = links.findAll().getFirst();
         assertEquals(connection.getId(), link.getConnection().getId());
         assertEquals("one", link.getExternalId());
@@ -62,7 +64,7 @@ class ContactImportPersistenceServiceIntegrationTest {
         saved.setEmail("local-edit@example.com");
         contacts.saveAndFlush(saved);
 
-        assertEquals(ImportOutcome.SKIPPED, persistence.importContact(connection, contact("one")));
+        assertEquals(ImportOutcome.SKIPPED, persistence.importContact(connection, contact("one"), TEST_IMPORT_ID));
 
         assertEquals(1, contacts.count());
         assertEquals(1, links.count());
@@ -72,7 +74,7 @@ class ContactImportPersistenceServiceIntegrationTest {
     @ParameterizedTest
     @MethodSource("invalidContacts")
     void invalidRecordDoesNotWriteAnything(CrmContactDto incoming, ImportOutcome expected) {
-        assertEquals(expected, persistence.importContact(connection, incoming));
+        assertEquals(expected, persistence.importContact(connection, incoming, TEST_IMPORT_ID));
 
         assertEquals(0, contacts.count());
         assertEquals(0, links.count());
@@ -81,11 +83,12 @@ class ContactImportPersistenceServiceIntegrationTest {
     @Test
     void failedLinkInsertRollsBackContactAndNextRecordCanStillCommit() {
         // Valid contact fields, but external_id exceeds the real MySQL column limit.
-        assertEquals(ImportOutcome.FAILED, persistence.importContact(connection, contact("x".repeat(51))));
+        assertEquals(ImportOutcome.FAILED, persistence.importContact(connection, contact("x".repeat(51)),
+                TEST_IMPORT_ID));
         assertEquals(0, contacts.count(), "Rejected link left an orphan contact");
         assertEquals(0, links.count());
 
-        assertEquals(ImportOutcome.IMPORTED, persistence.importContact(connection, contact("healthy")));
+        assertEquals(ImportOutcome.IMPORTED, persistence.importContact(connection, contact("healthy"), TEST_IMPORT_ID));
         assertEquals(1, contacts.count());
         assertEquals(1, links.count());
     }
@@ -95,8 +98,8 @@ class ContactImportPersistenceServiceIntegrationTest {
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
             // Establish an outer REPEATABLE_READ snapshot before the independent writes.
             assertEquals(0, links.count());
-            assertEquals(ImportOutcome.IMPORTED, persistence.importContact(connection, contact("one")));
-            assertEquals(ImportOutcome.SKIPPED, persistence.importContact(connection, contact("one")));
+            assertEquals(ImportOutcome.IMPORTED, persistence.importContact(connection, contact("one"), TEST_IMPORT_ID));
+            assertEquals(ImportOutcome.SKIPPED, persistence.importContact(connection, contact("one"), TEST_IMPORT_ID));
             status.setRollbackOnly();
         });
 

@@ -11,6 +11,7 @@ import io.github.huck5.recordservice.contact.exception.ImportRequestFailedExcept
 import io.github.huck5.recordservice.contact.service.ContactCrudService;
 import io.github.huck5.recordservice.contact.service.ContactImportJobService;
 import jakarta.validation.Valid;
+import org.jspecify.annotations.NonNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.batch.core.job.parameters.InvalidJobParametersException;
@@ -43,6 +44,16 @@ public class ContactController {
     @PostMapping("/imports")
     public ContactImportResponse importContact(@RequestParam CrmSource source) throws JobInstanceAlreadyCompleteException, InvalidJobParametersException, JobExecutionAlreadyRunningException, JobRestartException {
         return contactImportJobService.importContacts(source);
+    }
+
+    @PostMapping("/imports/executions/{executionId}/restart")
+    public ContactImportResponse restartContactImporter(@PathVariable long executionId) throws JobRestartException {
+        return contactImportJobService.importContacts(executionId);
+    }
+
+    @GetMapping("/imports")
+    public String getContactImports() {
+        return "TODO: Implement contact import history retrieval";
     }
 
     @GetMapping("/{id}")
@@ -83,7 +94,7 @@ public class ContactController {
     }
 
     @ExceptionHandler(ImportJobFailedException.class)
-    public ProblemDetail handleImportFailure(ImportJobFailedException exception) {
+    public ProblemDetail handleImportFailure(@NonNull ImportJobFailedException exception) {
         Throwable mainFailure = exception.getCause();
 
         HttpStatus failedStatus;
@@ -112,7 +123,7 @@ public class ContactController {
         return detail;
     }
 
-    private ContactDto toDto(Contact contact) {
+    private ContactDto toDto(@NonNull Contact contact) {
         return ContactDto.builder().id(contact.getId()).firstName(contact.getFirstName()).lastName(
                 contact.getLastName()).email(contact.getEmail()).version(contact.getVersion()).build();
     }

@@ -22,9 +22,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
-import java.util.ArrayList;
 import java.util.EnumMap;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -59,7 +57,6 @@ public class ContactImportTasklet implements Tasklet {
                                 @NonNull ChunkContext chunkContext) throws ExecutionException, InterruptedException {
         // Add totals to execution context
         ExecutionContext context = contribution.getStepExecution().getExecutionContext();
-
         Long connectionId = contribution.getStepExecution().getJobParameters()
                 .getLong(ContactImportJobService.CONNECTION_ID);
 
@@ -91,8 +88,10 @@ public class ContactImportTasklet implements Tasklet {
             queueNextPageFetch(chunkContext, page, crmSource);
         }
 
+        String importId = contribution.getStepExecution().getJobParameters().getString(ContactImportJobService.IMPORT_ID);
+
         // Process the CURRENT page on the tasklet's thread
-        Map<ImportOutcome, Long> pageCounts = persistPage(crmConnection, page);
+        Map<ImportOutcome, Long> pageCounts = persistPage(crmConnection, page, importId);
         context.putLong(COUNTS_FETCHED, context.getLong(COUNTS_FETCHED, 0L) + page.contacts().size());
 
         for (ImportOutcome outcome : ImportOutcome.values()) {
@@ -124,11 +123,11 @@ public class ContactImportTasklet implements Tasklet {
         chunkContext.setAttribute(PREFETCHED_PAGE, nextPageFuture);
     }
 
-    private Map<ImportOutcome, Long> persistPage(CrmConnection crmConnection, ContactRetrievalResponse page) {
+    private Map<ImportOutcome, Long> persistPage(CrmConnection crmConnection, ContactRetrievalResponse page, String importId) {
         Map<ImportOutcome, Long> counts = new EnumMap<>(ImportOutcome.class);
 
         for (CrmContactDto contactDto : page.contacts()) {
-            ImportOutcome outcome = contactImportPersistenceService.importContact(crmConnection, contactDto);
+            ImportOutcome outcome = contactImportPersistenceService.importContact(crmConnection, contactDto, importId);
             counts.merge(outcome, 1L, Long::sum);
         }
 

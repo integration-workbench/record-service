@@ -21,6 +21,8 @@ import static org.junit.jupiter.api.Assertions.*;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
 class CrmContactLinkRepositoryTest {
+    private static final String TEST_IMPORT_ID = "00000000-0000-0000-0000-000000000001";
+
     @Container @ServiceConnection
     static final MySQLContainer mysql = new MySQLContainer("mysql:8.4");
 
@@ -40,21 +42,21 @@ class CrmContactLinkRepositoryTest {
 
     @Test
     void externalIdLookupIsScopedToConnection() {
-        links.saveAndFlush(new CrmContactLink(salesforce, savedContact(), "shared-id"));
+        links.saveAndFlush(new CrmContactLink(salesforce, savedContact(), "shared-id", TEST_IMPORT_ID));
 
         assertTrue(links.existsByConnectionAndExternalId(salesforce, "shared-id"));
         assertFalse(links.existsByConnectionAndExternalId(salesforce, "missing"));
         assertFalse(links.existsByConnectionAndExternalId(hubspot, "shared-id"));
 
-        links.saveAndFlush(new CrmContactLink(hubspot, savedContact(), "shared-id"));
+        links.saveAndFlush(new CrmContactLink(hubspot, savedContact(), "shared-id", TEST_IMPORT_ID));
         assertTrue(links.existsByConnectionAndExternalId(hubspot, "shared-id"));
         assertEquals(2, links.count());
     }
 
     @Test
     void databaseRejectsDuplicateExternalIdentity() {
-        links.saveAndFlush(new CrmContactLink(salesforce, savedContact(), "same-id"));
-        CrmContactLink duplicate = new CrmContactLink(salesforce, savedContact(), "same-id");
+        links.saveAndFlush(new CrmContactLink(salesforce, savedContact(), "same-id", TEST_IMPORT_ID));
+        CrmContactLink duplicate = new CrmContactLink(salesforce, savedContact(), "same-id", TEST_IMPORT_ID);
 
         assertThrows(DataIntegrityViolationException.class, () -> links.saveAndFlush(duplicate));
         assertEquals(1, links.count());
@@ -63,8 +65,8 @@ class CrmContactLinkRepositoryTest {
     @Test
     void localContactCanHaveOnlyOneLinkPerConnection() {
         Contact contact = savedContact();
-        links.saveAndFlush(new CrmContactLink(salesforce, contact, "first-id"));
-        CrmContactLink duplicate = new CrmContactLink(salesforce, contact, "second-id");
+        links.saveAndFlush(new CrmContactLink(salesforce, contact, "first-id", TEST_IMPORT_ID));
+        CrmContactLink duplicate = new CrmContactLink(salesforce, contact, "second-id", TEST_IMPORT_ID);
 
         assertThrows(DataIntegrityViolationException.class, () -> links.saveAndFlush(duplicate));
         assertEquals(1, links.count());
