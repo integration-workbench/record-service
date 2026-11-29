@@ -137,31 +137,31 @@ class ContactImportTaskletTest {
             assertTrue(releaseFirst.await(5, SECONDS), "Page one persistence was not released");
             return ImportOutcome.IMPORTED;
         });
-        when(persistence.importContact(connection, contact("two"), anySet(),importId)).thenAnswer(invocation -> {
+        when(persistence.importContact(same(connection), eq(contact("two")), anySet(), eq(importId))).thenAnswer(invocation -> {
             secondWrite.countDown();
             assertTrue(releaseSecond.await(5, SECONDS), "Page two persistence was not released");
             return ImportOutcome.IMPORTED;
         });
-        when(persistence.importContact(connection, contact("three"), anySet(),importId)).thenReturn(ImportOutcome.IMPORTED);
+        when(persistence.importContact(same(connection), eq(contact("three")), anySet(), eq(importId))).thenReturn(ImportOutcome.IMPORTED);
 
         ExecutorService caller = Executors.newSingleThreadExecutor();
         try {
             Future<RepeatStatus> result = caller.submit(this::executeThreePages);
             assertTrue(secondFetched.await(5, SECONDS), "Page two was not fetched during page one persistence");
             verify(client, never()).fetchPage(CrmSource.SALESFORCE, "page-3");
-            verify(persistence, never()).importContact(connection, contact("two"), anySet(), importId);
+            verify(persistence, never()).importContact(same(connection), eq(contact("two")), anySet(), eq(importId));
 
             releaseFirst.countDown();
             assertTrue(thirdFetched.await(5, SECONDS), "Page three was not fetched during page two persistence");
-            verify(persistence, never()).importContact(connection, contact("three"), anySet(), importId);
+            verify(persistence, never()).importContact(same(connection), eq(contact("three")), anySet(), eq(importId));
 
             releaseSecond.countDown();
             assertEquals(RepeatStatus.FINISHED, result.get(5, SECONDS));
             assertEquals(3L, step.getExecutionContext().getLong("counts.IMPORTED"));
             InOrder writes = inOrder(persistence);
-            writes.verify(persistence).importContact(connection, contact("one"), anySet(), importId);
-            writes.verify(persistence).importContact(connection, contact("two"), anySet(), importId);
-            writes.verify(persistence).importContact(connection, contact("three"), anySet(), importId);
+            writes.verify(persistence).importContact(same(connection), eq(contact("one")), anySet(), eq(importId));
+            writes.verify(persistence).importContact(same(connection), eq(contact("two")), anySet(), eq(importId));
+            writes.verify(persistence).importContact(same(connection), eq(contact("three")), anySet(), eq(importId));
         } finally {
             releaseFirst.countDown();
             releaseSecond.countDown();
