@@ -159,7 +159,8 @@ class ContactImportJobIntegrationTest {
         DataAccessResourceFailureException failure =
                 new DataAccessResourceFailureException("Interrupted before writing contact two");
         doThrow(failure).doCallRealMethod().when(persistence)
-                .importContact(any(), argThat(incoming -> "two".equals(incoming.getExternalId())), eq(importId));
+                .importContact(any(), argThat(incoming -> "two".equals(incoming.getExternalId())), anySet(),
+                        eq(importId));
 
         JobExecution failed = operator.start(job, parameters);
 

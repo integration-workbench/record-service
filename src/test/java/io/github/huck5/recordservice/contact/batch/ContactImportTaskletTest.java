@@ -74,7 +74,7 @@ class ContactImportTaskletTest {
         when(client.fetchPage(CrmSource.SALESFORCE, null)).thenReturn(page("page-2", "one", "two"));
         when(client.fetchPage(CrmSource.SALESFORCE, "page-2")).thenReturn(page("page-3", "three", "four"));
         when(client.fetchPage(CrmSource.SALESFORCE, "page-3")).thenReturn(page(null, "five", "six"));
-        when(persistence.importContact(same(connection), any(CrmContactDto.class), eq(importId)))
+        when(persistence.importContact(same(connection), any(CrmContactDto.class), anySet(), eq(importId)))
                 .thenReturn(ImportOutcome.IMPORTED, ImportOutcome.SKIPPED, ImportOutcome.INVALID_EXTERNAL_ID,
                         ImportOutcome.INVALID_CONTACT, ImportOutcome.FAILED, ImportOutcome.IMPORTED);
 
@@ -90,7 +90,7 @@ class ContactImportTaskletTest {
         }
         InOrder writes = inOrder(persistence);
         for (String id : new String[]{"one", "two", "three", "four", "five", "six"}) {
-            writes.verify(persistence).importContact(connection, contact(id), importId);
+            writes.verify(persistence).importContact(same(connection), eq(contact(id)), anySet(), eq(importId));
         }
         verify(client).fetchPage(CrmSource.SALESFORCE, null);
         verify(client).fetchPage(CrmSource.SALESFORCE, "page-2");
@@ -132,36 +132,36 @@ class ContactImportTaskletTest {
             thirdFetched.countDown();
             return page(null, "three");
         });
-        when(persistence.importContact(connection, contact("one"), importId)).thenAnswer(invocation -> {
+        when(persistence.importContact(same(connection), eq(contact("one")), anySet(), eq(importId))).thenAnswer(invocation -> {
             firstWrite.countDown();
             assertTrue(releaseFirst.await(5, SECONDS), "Page one persistence was not released");
             return ImportOutcome.IMPORTED;
         });
-        when(persistence.importContact(connection, contact("two"), importId)).thenAnswer(invocation -> {
+        when(persistence.importContact(connection, contact("two"), anySet(),importId)).thenAnswer(invocation -> {
             secondWrite.countDown();
             assertTrue(releaseSecond.await(5, SECONDS), "Page two persistence was not released");
             return ImportOutcome.IMPORTED;
         });
-        when(persistence.importContact(connection, contact("three"), importId)).thenReturn(ImportOutcome.IMPORTED);
+        when(persistence.importContact(connection, contact("three"), anySet(),importId)).thenReturn(ImportOutcome.IMPORTED);
 
         ExecutorService caller = Executors.newSingleThreadExecutor();
         try {
             Future<RepeatStatus> result = caller.submit(this::executeThreePages);
             assertTrue(secondFetched.await(5, SECONDS), "Page two was not fetched during page one persistence");
             verify(client, never()).fetchPage(CrmSource.SALESFORCE, "page-3");
-            verify(persistence, never()).importContact(connection, contact("two"), importId);
+            verify(persistence, never()).importContact(connection, contact("two"), anySet(), importId);
 
             releaseFirst.countDown();
             assertTrue(thirdFetched.await(5, SECONDS), "Page three was not fetched during page two persistence");
-            verify(persistence, never()).importContact(connection, contact("three"), importId);
+            verify(persistence, never()).importContact(connection, contact("three"), anySet(), importId);
 
             releaseSecond.countDown();
             assertEquals(RepeatStatus.FINISHED, result.get(5, SECONDS));
             assertEquals(3L, step.getExecutionContext().getLong("counts.IMPORTED"));
             InOrder writes = inOrder(persistence);
-            writes.verify(persistence).importContact(connection, contact("one"), importId);
-            writes.verify(persistence).importContact(connection, contact("two"), importId);
-            writes.verify(persistence).importContact(connection, contact("three"), importId);
+            writes.verify(persistence).importContact(connection, contact("one"), anySet(), importId);
+            writes.verify(persistence).importContact(connection, contact("two"), anySet(), importId);
+            writes.verify(persistence).importContact(connection, contact("three"), anySet(), importId);
         } finally {
             releaseFirst.countDown();
             releaseSecond.countDown();
@@ -175,13 +175,13 @@ class ContactImportTaskletTest {
         ImportRequestFailedException cause = new ImportRequestFailedException("Page two unavailable");
         when(client.fetchPage(CrmSource.SALESFORCE, null)).thenReturn(page("page-2", "one"));
         when(client.fetchPage(CrmSource.SALESFORCE, "page-2")).thenThrow(cause);
-        when(persistence.importContact(connection, contact("one"), importId)).thenReturn(ImportOutcome.IMPORTED);
+        when(persistence.importContact(same(connection), eq(contact("one")), anySet(), eq(importId))).thenReturn(ImportOutcome.IMPORTED);
 
         assertEquals(RepeatStatus.CONTINUABLE, executePage());
         ExecutionException failure = assertThrows(ExecutionException.class, this::executePage);
 
         assertSame(cause, failure.getCause());
-        verify(persistence).importContact(connection, contact("one"), importId);
+        verify(persistence).importContact(same(connection), eq(contact("one")), anySet(), eq(importId));
         verifyNoMoreInteractions(persistence);
     }
 
@@ -189,11 +189,11 @@ class ContactImportTaskletTest {
     void unexpectedDatabaseFailureStopsBeforeProcessingRemainingContacts() {
         when(client.fetchPage(CrmSource.SALESFORCE, null)).thenReturn(page(null, "one", "two"));
         DataAccessResourceFailureException cause = new DataAccessResourceFailureException("Database unavailable");
-        when(persistence.importContact(connection, contact("one"), importId)).thenThrow(cause);
+        when(persistence.importContact(same(connection), eq(contact("one")), anySet(), eq(importId))).thenThrow(cause);
 
         assertSame(cause, assertThrows(DataAccessResourceFailureException.class, this::executePage));
 
-        verify(persistence, never()).importContact(connection, contact("two"), importId);
+        verify(persistence, never()).importContact(same(connection), eq(contact("two")), anySet(), eq(importId));
     }
 
     private RepeatStatus executeThreePages() throws Exception {

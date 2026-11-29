@@ -50,7 +50,6 @@ public class ContactImportJobService {
     }
 
     public ContactImportResponse importContacts(long executionId) throws JobRestartException {
-
         JobExecution prevExecution = Optional.ofNullable(jobRepository.getJobExecution(executionId))
                 .filter(execution -> contactImportJob.getName().equals(execution.getJobInstance().getJobName()))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,

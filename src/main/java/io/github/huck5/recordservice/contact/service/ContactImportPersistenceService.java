@@ -14,6 +14,9 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
+import java.util.Optional;
+import java.util.Set;
+
 @Service
 public class ContactImportPersistenceService {
     private final CrmContactLinkRepository crmContactLinkRepository;
@@ -31,23 +34,26 @@ public class ContactImportPersistenceService {
         this.perContactTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
-    public ImportOutcome importContact(CrmConnection connection, CrmContactDto incoming, String importId) {
+    public ImportOutcome importContact(CrmConnection connection, CrmContactDto incoming, Set<Long> creditedIds, String importId) {
         String externalId = incoming.getExternalId();
         if (!StringUtils.hasText(externalId)) {
             return ImportOutcome.INVALID_EXTERNAL_ID;
         }
 
         try {
-            return perContactTransaction.execute(status -> {
-                boolean linkExists = crmContactLinkRepository.existsByConnectionAndExternalId(connection,
+            Long linkId = perContactTransaction.execute(status -> {
+                Optional<CrmContactLink> optionalLink = crmContactLinkRepository.findByConnectionAndExternalId(connection,
                         externalId);
 
-                if (linkExists) {
-                    return ImportOutcome.SKIPPED;
+                if (optionalLink.isPresent()) {
+                    CrmContactLink link = optionalLink.get();
+                    return importId.equals(link.getCreatedByImportId()) ? link.getId() : null;
                 }
-                saveContactAndLink(connection, incoming, importId);
-                return ImportOutcome.IMPORTED;
+
+                return saveContactAndLink(connection, incoming, importId);
             });
+
+            return linkId != null && creditedIds.add(linkId) ? ImportOutcome.IMPORTED : ImportOutcome.SKIPPED;
         } catch (ContactNotValidException e) {
             return ImportOutcome.INVALID_CONTACT;
         } catch (DataIntegrityViolationException e) {
@@ -55,7 +61,7 @@ public class ContactImportPersistenceService {
         }
     }
 
-    private void saveContactAndLink(CrmConnection connection, CrmContactDto incoming, String importId) {
+    private Long saveContactAndLink(CrmConnection connection, CrmContactDto incoming, String importId) {
         ContactCreateRequest request = new ContactCreateRequest(
                 incoming.getFirstName(),
                 incoming.getLastName(),
@@ -63,7 +69,7 @@ public class ContactImportPersistenceService {
 
         Contact savedContact = contactCrudService.insertContact(request);
 
-        crmContactLinkRepository.save(
-                new CrmContactLink(connection, savedContact, incoming.getExternalId(), importId));
+        return crmContactLinkRepository.save(
+                new CrmContactLink(connection, savedContact, incoming.getExternalId(), importId)).getId();
     }
 }

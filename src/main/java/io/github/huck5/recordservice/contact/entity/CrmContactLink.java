@@ -20,7 +20,7 @@ public class CrmContactLink {
     @Column(name = "external_id", nullable = false, length = 50)
     private String externalId;
 
-    @Column(name = "created_by_import_id", length = 36, nullable = true)
+    @Column(name = "created_by_import_id", length = 36, nullable = false)
     private String createdByImportId;
 
     protected CrmContactLink() {

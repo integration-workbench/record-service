@@ -23,7 +23,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
@@ -88,11 +90,19 @@ public class ContactImportTasklet implements Tasklet {
             queueNextPageFetch(chunkContext, page, crmSource);
         }
 
-        String importId = contribution.getStepExecution().getJobParameters().getString(ContactImportJobService.IMPORT_ID);
+        String importId = contribution.getStepExecution().getJobParameters()
+                .getString(ContactImportJobService.IMPORT_ID);
+
+        @SuppressWarnings("unchecked")
+        Set<Long> savedIds = (Set<Long>) context.get("import.creditedLinkIds");
+        Set<Long> creditedLinkIds = new HashSet<>(savedIds == null ? Set.of() : savedIds);
 
         // Process the CURRENT page on the tasklet's thread
-        Map<ImportOutcome, Long> pageCounts = persistPage(crmConnection, page, importId);
+        Map<ImportOutcome, Long> pageCounts = persistPage(crmConnection, page, creditedLinkIds, importId);
         context.putLong(COUNTS_FETCHED, context.getLong(COUNTS_FETCHED, 0L) + page.contacts().size());
+
+        // Save this alongside the page counts and cursor.
+        context.put("import.creditedLinkIds", creditedLinkIds);
 
         for (ImportOutcome outcome : ImportOutcome.values()) {
             String key = "counts." + outcome.name();
@@ -112,7 +122,9 @@ public class ContactImportTasklet implements Tasklet {
         return RepeatStatus.FINISHED;
     }
 
-    private void queueNextPageFetch(@NonNull ChunkContext chunkContext, ContactRetrievalResponse page, CrmSource crmSource) {
+    private void queueNextPageFetch(@NonNull ChunkContext chunkContext,
+                                    ContactRetrievalResponse page,
+                                    CrmSource crmSource) {
         String nextToken = page.continuationToken();
         if (!StringUtils.hasText(nextToken)) {
             throw new ImportRequestFailedException("CRM returned hasMore=true without a continuation token.");
@@ -123,11 +135,15 @@ public class ContactImportTasklet implements Tasklet {
         chunkContext.setAttribute(PREFETCHED_PAGE, nextPageFuture);
     }
 
-    private Map<ImportOutcome, Long> persistPage(CrmConnection crmConnection, ContactRetrievalResponse page, String importId) {
+    private Map<ImportOutcome, Long> persistPage(CrmConnection crmConnection,
+                                                 ContactRetrievalResponse page,
+                                                 Set<Long> creditedLinkIds,
+                                                 String importId) {
         Map<ImportOutcome, Long> counts = new EnumMap<>(ImportOutcome.class);
 
         for (CrmContactDto contactDto : page.contacts()) {
-            ImportOutcome outcome = contactImportPersistenceService.importContact(crmConnection, contactDto, importId);
+            ImportOutcome outcome = contactImportPersistenceService.importContact(crmConnection, contactDto,
+                    creditedLinkIds, importId);
             counts.merge(outcome, 1L, Long::sum);
         }
 
