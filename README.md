@@ -43,7 +43,7 @@ $env:DB_PASSWORD = 'local-record-password'
 
 To run from IntelliJ, set the same three variables in the `RecordServiceApplication` run configuration.
 
-Flyway applies database migrations on startup. The API is available at `http://localhost:8081`.
+Flyway applies database migrations on startup, including the Spring Batch metadata tables in the same MySQL database. Imports start on request. The API is available at `http://localhost:8081`.
 
 Stop the application with Ctrl+C or IntelliJ's Stop button. Stop MySQL while retaining its data with:
 
@@ -62,7 +62,8 @@ Ordinary local CRUD does not require CRM Integration Service to be running. CRM 
 | GET | `/contacts/{id}` | Read one contact |
 | PUT | `/contacts/{id}?expectedVersion={version}` | Replace editable contact fields |
 | DELETE | `/contacts/{id}?expectedVersion={version}` | Delete a local contact |
-| POST | `/contacts/imports?source={source}` | Import a page of CRM contacts |
+| POST | `/contacts/imports?source={source}` | Start a CRM import and return totals across all pages |
+| POST | `/contacts/imports/executions/{executionId}/restart` | Resume a failed CRM import execution |
 
 The following examples use Bash syntax. On Windows, they can be run in Git Bash.
 
@@ -160,68 +161,39 @@ Use the uppercase source names shown above. No JSON request body is required.
 
 A missing or unsupported source produces `400 Bad Request`.
 
-The request runs synchronously and returns a `ContactImportResponse` after processing the retrieved page.
+The request runs synchronously. Record Service follows provider continuation information until it reaches the last page. It can fetch one page ahead while processing the current page, and writes contacts in page order. The `ContactImportResponse` contains totals for the completed import.
 
 ### Import response
 
-Example Salesforce repeat import:
+Example response for a completed Salesforce repeat import.
 
 ```json
 {
   "source": "SALESFORCE",
-  "fetched": 200,
+  "fetched": 251,
   "imported": 0,
-  "skipped": 200,
+  "skipped": 251,
   "invalidExternalId": 0,
   "invalidContact": 0,
-  "failed": 0,
-  "totalAvailable": 251,
-  "hasMore": true,
-  "continuationToken": "/services/data/v66.0/query/example-200"
+  "failed": 0
 }
 ```
-
-Example HubSpot first import:
-
-```json
-{
-  "source": "HUBSPOT",
-  "fetched": 10,
-  "imported": 10,
-  "skipped": 0,
-  "invalidExternalId": 0,
-  "invalidContact": 0,
-  "failed": 0,
-  "totalAvailable": null,
-  "hasMore": true,
-  "continuationToken": "288431635415"
-}
-```
-
-Continuation values are examples; actual values come from the provider response.
 
 | Field | Meaning |
 | --- | --- |
 | `source` | Requested CRM provider |
-| `fetched` | Number of contacts returned in the retrieved page |
-| `imported` | New local contacts whose contact-and-link transaction committed |
-| `skipped` | Already-linked identities, including repeated external IDs after a successful import within the response |
-| `invalidExternalId` | Contacts with a null, empty, or whitespace-only external ID |
-| `invalidContact` | Contacts rejected by local contact validation |
-| `failed` | Contact/link persistence attempts rejected by a database integrity constraint |
-| `totalAvailable` | Total matching contacts reported by the provider, or `null` when unavailable |
-| `hasMore` | Whether the provider response indicates another page |
-| `continuationToken` | Provider continuation value, or `null` when no further page is indicated |
+| `fetched` | Number of records returned across the processed pages, including repeated records |
+| `imported` | Distinct contacts created by this logical import, including contacts committed before a restart |
+| `skipped` | Records already linked before this import or duplicates already counted by this import |
+| `invalidExternalId` | Records with a null, empty, or whitespace-only external ID |
+| `invalidContact` | Records rejected by local contact validation |
+| `failed` | Contact/link writes rejected by a database integrity constraint |
 
 For a completed response, each fetched contact has one outcome:
 
 ```text
 fetched = imported + skipped + invalidExternalId + invalidContact + failed
 ```
-
-The retrieval metadata is preserved independently of the import outcomes. Skipping every contact on a page does not change whether the provider has another page.
-
-Salesforce supplies `totalAvailable`; HubSpot's contacts-list response does not, so HubSpot returns `null`. A null total means unknown, not zero.
 
 Imported contacts are available through the ordinary local Contact API.
 
@@ -230,7 +202,7 @@ Imported contacts are available through the ordinary local Contact API.
 Record Service identifies CRM contacts using the selected connection and the external contact ID.
 
 - A new source identity creates a local contact and its link in one transaction.
-- An already-linked identity is skipped, preserving current local contact fields.
+- An identity linked before the import is skipped. Replaying a page also preserves local edits on contacts already created by the same import.
 - Names and email addresses are not used to infer identity or merge contacts.
 - Contacts from different CRM connections remain separate unless explicitly linked through future functionality.
 - Importing does not write changes to either CRM.
@@ -239,9 +211,7 @@ Repeating an unchanged successful import should report zero new imports and coun
 
 ### Empty results
 
-An empty successful retrieval returns a normal summary with all import counts set to zero. No contacts or identity links are created.
-
-Provider metadata is retained. A completed empty Salesforce result can report `totalAvailable: 0`; HubSpot retains `totalAvailable: null`.
+If the provider returns no records for the entire import, the summary contains all zero counts. An empty terminal page after earlier pages completes the import with the accumulated totals.
 
 ### Failure behaviour
 
@@ -253,26 +223,17 @@ Other failures, such as an unsuccessful retrieval request, malformed JSON, or an
 
 Each contact has its own transaction. Contacts committed before an abort remain saved, and an aborted request does not return the normal completed summary.
 
-### Current retrieval limits
+### Restart a failed execution
 
-Each import makes one CRM Integration Service retrieval call and processes the returned page.
+Spring Batch checkpoints page progress, outcome counts, and credited link IDs after each successfully processed page. Contacts committed before a failure remain saved. On restart, Record Service fetches the unfinished page again. It preserves already-linked local values and counts each contact created by that import once.
 
-The current connector configuration requests:
+If you already have the failed execution's numeric ID, use the restart endpoint. Replace `42` with that ID.
 
-| Provider | Requested page size |
-| --- | --- |
-| Salesforce | Batch size of 200 |
-| HubSpot | Limit of 10 |
+```bash
+curl -i -X POST 'http://localhost:8081/contacts/imports/executions/42/restart'
+```
 
-These are retrieval settings in CRM Integration Service, not caller-selectable parameters on the import endpoint.
-
-`fetched` describes the current page, while `totalAvailable` describes the provider-reported total when available.
-
-The response exposes additional-page metadata, but Record Service does not yet follow or accept continuation tokens. Repeating the same import request starts another initial-page retrieval; it does not advance to the next page.
-
-Full pagination, import history, and checkpointed recovery are separate work tracked under KAN-51.
-
-Repeat imports do not update already-linked contacts. Ongoing change detection, conflict handling, and bidirectional synchronization remain separate capabilities.
+The restart uses the same logical import and CRM connection. Sending a new request to `POST /contacts/imports?source=…` starts a separate import from the first page. Import history and status lookup, recovery after a process crash or expired cursor, and supported import limits are tracked in [KAN-57](https://fcharleslundaahl.atlassian.net/browse/KAN-57).
 
 ## Tests and build
 
@@ -296,10 +257,13 @@ Relevant test areas include:
 
 - Contact CRUD, validation, and optimistic locking.
 - Import counts and existing-identity handling.
-- Retrieval metadata preserved for new, existing, and empty results.
+- Provider pagination, bounded prefetch, and empty terminal pages.
+- MySQL-backed checkpoint recovery after later-page retrieval failure and mid-page interruption.
 - HTTP serialization of import summaries.
 - Missing and unsupported import sources.
 - Transaction rollback when identity-link persistence fails.
+
+See the [test README](src/test/README.md) for the import test breakdown.
 
 Build the application and run its tests:
 
