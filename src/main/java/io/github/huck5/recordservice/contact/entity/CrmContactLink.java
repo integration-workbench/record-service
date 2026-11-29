@@ -20,14 +20,18 @@ public class CrmContactLink {
     @Column(name = "external_id", nullable = false, length = 50)
     private String externalId;
 
+    @Column(name = "created_by_import_id", length = 36, nullable = false)
+    private String createdByImportId;
+
     protected CrmContactLink() {
         // Required by JPA
     }
 
-    public CrmContactLink(CrmConnection connection, Contact contact, String externalId) {
+    public CrmContactLink(CrmConnection connection, Contact contact, String externalId, String createdByImportId) {
         this.connection = connection;
         this.contact = contact;
         this.externalId = externalId;
+        this.createdByImportId = createdByImportId;
     }
 
     public Long getId() {
@@ -44,5 +48,9 @@ public class CrmContactLink {
 
     public String getExternalId() {
         return externalId;
+    }
+
+    public String getCreatedByImportId() {
+        return createdByImportId;
     }
 }

@@ -18,7 +18,6 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import java.net.http.HttpClient;
 import java.util.Optional;
 import java.util.stream.Stream;
 
@@ -27,18 +26,18 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
-class ContactServiceTest {
+class ContactCrudServiceTest {
     private static final Long EXISTING_CONTACT_VERSION = 1L;
 
     @Mock
     private ContactRepository repository;
     private ValidatorFactory validatorFactory;
-    private ContactService service;
+    private ContactCrudService service;
 
     @BeforeEach
     void setUp() {
         validatorFactory = Validation.buildDefaultValidatorFactory();
-        service = new ContactService(repository, validatorFactory.getValidator());
+        service = new ContactCrudService(repository, validatorFactory.getValidator());
     }
 
     @AfterEach
@@ -47,7 +46,7 @@ class ContactServiceTest {
     }
 
     @Test
-    void insertContact_mapsRequestAndReturnsSavedContact() {
+    void insertContactMapsRequestAndReturnsSavedContact() {
         ContactCreateRequest request =
                 new ContactCreateRequest("Bob", "Dole", "test@test.com");
         Contact savedContact = mock(Contact.class);
@@ -66,7 +65,7 @@ class ContactServiceTest {
     }
 
     @Test
-    void updateContact_whenContactExists_updatesFieldsAndReturnsSavedContact() {
+    void updateContactWhenContactExistsUpdatesFieldsAndReturnsSavedContact() {
         long id = 42L;
         Contact existing = new Contact("Bob", "Dole", "old@example.com", EXISTING_CONTACT_VERSION);
         ContactCreateRequest request =
@@ -85,7 +84,7 @@ class ContactServiceTest {
     }
 
     @Test
-    void updateContact_whenContactIsMissing_throwsAndDoesNotSave() {
+    void updateContactWhenContactIsMissingThrowsAndDoesNotSave() {
         long id = 42L;
         ContactCreateRequest request =
                 new ContactCreateRequest("Robert", "Smith", "new@example.com");
@@ -98,7 +97,7 @@ class ContactServiceTest {
     }
 
     @Test
-    void updateContact_whenExpectedVersionDoesNotMatch_throwsAndDoesNotSave() {
+    void updateContactWhenExpectedVersionDoesNotMatchThrowsAndDoesNotSave() {
         long id = 42L;
         long incorrectContactVersion = EXISTING_CONTACT_VERSION + 1;
         Contact existing = new Contact("Bob", "Dole", "old@example.com", EXISTING_CONTACT_VERSION);
@@ -117,7 +116,7 @@ class ContactServiceTest {
     }
 
     @Test
-    void getContact_whenRepositoryFindsNothing_throwsContactNotFound() {
+    void getContactWhenRepositoryFindsNothingThrowsContactNotFound() {
         long id = 99L;
         when(repository.findById(id)).thenReturn(Optional.empty());
 
@@ -126,7 +125,7 @@ class ContactServiceTest {
 
     @ParameterizedTest
     @MethodSource("requestsWithInvalidFields")
-    void insertContact_whenAnnotatedConstraintFails_throwsWithoutSaving(
+    void insertContactWhenAnnotatedConstraintFailsThrowsWithoutSaving(
             ContactCreateRequest request) {
 
         assertThrows(
@@ -138,7 +137,7 @@ class ContactServiceTest {
 
     @ParameterizedTest
     @MethodSource("requestsWithInvalidFields")
-    void updateContact_whenAnnotatedConstraintFails_throwsWithoutAccessingRepository(
+    void updateContactWhenAnnotatedConstraintFailsThrowsWithoutAccessingRepository(
             ContactCreateRequest request) {
 
         assertThrows(
@@ -149,7 +148,7 @@ class ContactServiceTest {
     }
 
     @Test
-    void insertContact_whenNamesAreAtMaximumLength_savesContact() {
+    void insertContactWhenNamesAreAtMaximumLengthSavesContact() {
         String firstName = "a".repeat(50);
         String lastName = "b".repeat(80);
 

@@ -6,8 +6,9 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 
 public interface CrmContactLinkRepository extends JpaRepository<CrmContactLink, Long> {
-    List<CrmContactLink> findByConnectionAndExternalIdIn(
-            CrmConnection connection, Collection<String> externalId);
+    boolean existsByConnectionAndExternalId(CrmConnection connection, String externalId);
+    Optional<CrmContactLink> findByConnectionAndExternalId(CrmConnection connection, String externalId);
 }
