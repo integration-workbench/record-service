@@ -23,6 +23,8 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
 
+import java.util.HashSet;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import static io.github.huck5.recordservice.support.ContactImportFixtures.contact;
@@ -60,8 +62,10 @@ class ContactImportPersistenceServiceIntegrationTest {
 
     @Test
     void createsContactAndLinkThenSkipsDuplicateWithoutOverwritingLocalEdits() {
+        Set<Long> creditedIds = new HashSet<>();
+
         assertEquals(ImportOutcome.IMPORTED,
-                persistence.importContact(connection, contact("one"), anySet(), TEST_IMPORT_ID));
+                persistence.importContact(connection, contact("one"), creditedIds, TEST_IMPORT_ID));
         CrmContactLink link = links.findAll().getFirst();
         assertEquals(connection.getId(), link.getConnection().getId());
         assertEquals("one", link.getExternalId());
@@ -73,7 +77,7 @@ class ContactImportPersistenceServiceIntegrationTest {
         contacts.saveAndFlush(saved);
 
         assertEquals(ImportOutcome.SKIPPED,
-                persistence.importContact(connection, contact("one"), anySet(), TEST_IMPORT_ID));
+                persistence.importContact(connection, contact("one"), creditedIds, TEST_IMPORT_ID));
 
         assertEquals(1, contacts.count());
         assertEquals(1, links.count());
@@ -105,13 +109,14 @@ class ContactImportPersistenceServiceIntegrationTest {
 
     @Test
     void perContactTransactionsSeeEarlierCommitsAndSurviveOuterRollback() {
+        Set<Long> creditedIds = new HashSet<>();
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
             // Establish an outer REPEATABLE_READ snapshot before the independent writes.
             assertEquals(0, links.count());
             assertEquals(ImportOutcome.IMPORTED,
-                    persistence.importContact(connection, contact("one"), anySet(), TEST_IMPORT_ID));
+                    persistence.importContact(connection, contact("one"), creditedIds, TEST_IMPORT_ID));
             assertEquals(ImportOutcome.SKIPPED,
-                    persistence.importContact(connection, contact("one"), anySet(), TEST_IMPORT_ID));
+                    persistence.importContact(connection, contact("one"), creditedIds, TEST_IMPORT_ID));
             status.setRollbackOnly();
         });
 
