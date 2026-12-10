@@ -36,7 +36,7 @@ class ContactImportClientTest {
 
     @BeforeEach
     void setUp() {
-        client = new ContactImportClient(http, JsonMapper.builder().build());
+        client = new ContactImportClient(http, JsonMapper.builder().build(), "http://localhost:8080");
     }
 
     @ParameterizedTest

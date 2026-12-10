@@ -3,6 +3,7 @@ package io.github.huck5.recordservice.contact.client;
 import io.github.huck5.recordservice.CrmSource;
 import io.github.huck5.recordservice.contact.dto.ContactRetrievalResponse;
 import io.github.huck5.recordservice.contact.exception.ImportRequestFailedException;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import tools.jackson.core.type.TypeReference;
@@ -19,18 +20,20 @@ import java.util.Locale;
 
 @Service
 public class ContactImportClient {
-    private static final String CRM_SERVICE_URI = "http://localhost:8080/%s/contacts";
-
     private final HttpClient httpClient;
     private final JsonMapper jsonMapper;
+    private final String crmBaseUrl;
 
-    public ContactImportClient(HttpClient httpClient, JsonMapper jsonMapper) {
+    public ContactImportClient(HttpClient httpClient,
+                               JsonMapper jsonMapper,
+                               @Value("${crm.base-url}") String crmBaseUrl) {
         this.httpClient = httpClient;
         this.jsonMapper = jsonMapper;
+        this.crmBaseUrl = crmBaseUrl;
     }
 
     public ContactRetrievalResponse fetchPage(CrmSource crmSource, String continuationToken) {
-        String url = CRM_SERVICE_URI.formatted(crmSource.name().toLowerCase(Locale.ROOT));
+        String url = "%s/%s/contacts".formatted(crmBaseUrl, crmSource.name().toLowerCase(Locale.ROOT));
 
         if (StringUtils.hasText(continuationToken)) {
             url += "?continuationToken=" + URLEncoder.encode(continuationToken, StandardCharsets.UTF_8);
@@ -43,7 +46,8 @@ public class ContactImportClient {
             response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
 
             if (response.statusCode() != 200) {
-                throw new ImportRequestFailedException("Import contacts failed. Status code %s" .formatted(response.statusCode()));
+                throw new ImportRequestFailedException(
+                        "Import contacts failed. Status code %s".formatted(response.statusCode()));
             }
         } catch (IOException e) {
             throw new ImportRequestFailedException("Could not retrieve contacts from " + crmSource, e);
@@ -53,6 +57,7 @@ public class ContactImportClient {
         }
 
         // Successfully retrieved contacts for specified CRM
-        return jsonMapper.readValue(response.body(), new TypeReference<>() {});
+        return jsonMapper.readValue(response.body(), new TypeReference<>() {
+        });
     }
 }
