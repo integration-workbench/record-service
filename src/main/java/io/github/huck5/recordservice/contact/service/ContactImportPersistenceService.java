@@ -67,7 +67,7 @@ public class ContactImportPersistenceService {
                 incoming.getLastName(),
                 incoming.getEmail());
 
-        Contact savedContact = contactCrudService.insertContact(request);
+        Contact savedContact = contactCrudService.insertImportedContact(request);
 
         return crmContactLinkRepository.save(
                 new CrmContactLink(connection, savedContact, incoming.getExternalId(), importId)).getId();
