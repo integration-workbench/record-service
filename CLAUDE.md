@@ -24,7 +24,7 @@ CI runs `./mvnw --batch-mode --no-transfer-progress test` on JDK 21. Use `.\mvnw
 - Updates and deletes require `expectedVersion` (optimistic locking).
 - Every schema change is a new Flyway migration. Never edit a migration that has already been applied.
 - Database tests use Testcontainers. Run the tests before calling a change done.
-- Imports currently create previously unlinked contacts. Ongoing synchronization, outbound CRM updates and Kafka messaging are planned and not started.
+- Imports currently create previously unlinked contacts. API creates and edits save a contact event in `outbox_events` in the same transaction; nothing sends these to Kafka yet. Ongoing synchronization and outbound CRM updates are planned.
 
 ## Working agreements
 

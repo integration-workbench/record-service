@@ -2,6 +2,8 @@ package io.github.huck5.recordservice.contact.service;
 
 import io.github.huck5.recordservice.contact.dto.ContactCreateRequest;
 import io.github.huck5.recordservice.contact.entity.Contact;
+import io.github.huck5.recordservice.contact.event.ContactEventRecorder;
+import io.github.huck5.recordservice.contact.event.ContactEventType;
 import io.github.huck5.recordservice.contact.exception.*;
 import io.github.huck5.recordservice.contact.repository.ContactRepository;
 import jakarta.transaction.Transactional;
@@ -17,10 +19,13 @@ import java.util.Objects;
 public class ContactCrudService {
     private final ContactRepository contactRepository;
     private final Validator validator;
+    private final ContactEventRecorder contactEventRecorder;
 
-    public ContactCrudService(ContactRepository contactRepository, Validator validator) {
+    public ContactCrudService(ContactRepository contactRepository, Validator validator,
+                              ContactEventRecorder contactEventRecorder) {
         this.contactRepository = contactRepository;
         this.validator = validator;
+        this.contactEventRecorder = contactEventRecorder;
     }
 
     public Contact getContact(Long id) {
@@ -34,11 +39,18 @@ public class ContactCrudService {
 
     @Transactional
     public Contact insertContact(ContactCreateRequest contactRequest) {
-        validateContact(contactRequest);
+        Contact saved = saveNewContact(contactRequest);
+        contactEventRecorder.record(ContactEventType.CONTACT_CREATED, saved);
+        return saved;
+    }
 
-        Contact contact = new Contact(contactRequest.getFirstName(), contactRequest.getLastName(),
-                contactRequest.getEmail());
-        return contactRepository.save(contact);
+    /**
+     * Saves a contact that came from a CRM import. It creates no event: the contact came from
+     * the CRM, so there is nothing to send back to it.
+     */
+    @Transactional
+    public Contact insertImportedContact(ContactCreateRequest contactRequest) {
+        return saveNewContact(contactRequest);
     }
 
     @Transactional
@@ -53,11 +65,18 @@ public class ContactCrudService {
                             .formatted(id, expectedVersion, contact.getVersion()));
         }
 
+        Long versionBefore = contact.getVersion();
         contact.setFirstName(contactRequest.getFirstName());
         contact.setLastName(contactRequest.getLastName());
         contact.setEmail(contactRequest.getEmail());
 
-        return contactRepository.save(contact);
+        // Flush so the version in the event is the new one. Hibernate skips the UPDATE when no
+        // field changed, so the version stays the same and no event is needed.
+        Contact saved = contactRepository.saveAndFlush(contact);
+        if (!Objects.equals(versionBefore, saved.getVersion())) {
+            contactEventRecorder.record(ContactEventType.CONTACT_UPDATED, saved);
+        }
+        return saved;
     }
 
     @Transactional
@@ -71,6 +90,15 @@ public class ContactCrudService {
         }
 
         contactRepository.delete(contact);
+    }
+
+    private Contact saveNewContact(ContactCreateRequest contactRequest) {
+        validateContact(contactRequest);
+
+        Contact contact = new Contact(contactRequest.getFirstName(), contactRequest.getLastName(),
+                contactRequest.getEmail());
+        // Flush so the id and version are set before an event is built from them.
+        return contactRepository.saveAndFlush(contact);
     }
 
     private void validateContact(ContactCreateRequest request) {

@@ -2,6 +2,8 @@ package io.github.huck5.recordservice.contact.service;
 
 import io.github.huck5.recordservice.contact.dto.ContactCreateRequest;
 import io.github.huck5.recordservice.contact.entity.Contact;
+import io.github.huck5.recordservice.contact.event.ContactEventRecorder;
+import io.github.huck5.recordservice.contact.event.ContactEventType;
 import io.github.huck5.recordservice.contact.exception.ContactNotFoundException;
 import io.github.huck5.recordservice.contact.exception.ContactNotValidException;
 import io.github.huck5.recordservice.contact.exception.ContactVersionConflictException;
@@ -31,13 +33,15 @@ class ContactCrudServiceTest {
 
     @Mock
     private ContactRepository repository;
+    @Mock
+    private ContactEventRecorder eventRecorder;
     private ValidatorFactory validatorFactory;
     private ContactCrudService service;
 
     @BeforeEach
     void setUp() {
         validatorFactory = Validation.buildDefaultValidatorFactory();
-        service = new ContactCrudService(repository, validatorFactory.getValidator());
+        service = new ContactCrudService(repository, validatorFactory.getValidator(), eventRecorder);
     }
 
     @AfterEach
@@ -50,18 +54,32 @@ class ContactCrudServiceTest {
         ContactCreateRequest request =
                 new ContactCreateRequest("Bob", "Dole", "test@test.com");
         Contact savedContact = mock(Contact.class);
-        when(repository.save(any(Contact.class))).thenReturn(savedContact);
+        when(repository.saveAndFlush(any(Contact.class))).thenReturn(savedContact);
 
         Contact result = service.insertContact(request);
 
         ArgumentCaptor<Contact> captor = ArgumentCaptor.forClass(Contact.class);
-        verify(repository).save(captor.capture());
+        verify(repository).saveAndFlush(captor.capture());
 
         Contact submitted = captor.getValue();
         assertEquals("Bob", submitted.getFirstName());
         assertEquals("Dole", submitted.getLastName());
         assertEquals("test@test.com", submitted.getEmail());
         assertSame(savedContact, result);
+        verify(eventRecorder).record(ContactEventType.CONTACT_CREATED, savedContact);
+    }
+
+    @Test
+    void insertImportedContactSavesContactWithoutRecordingAnEvent() {
+        ContactCreateRequest request =
+                new ContactCreateRequest("Bob", "Dole", "test@test.com");
+        Contact savedContact = mock(Contact.class);
+        when(repository.saveAndFlush(any(Contact.class))).thenReturn(savedContact);
+
+        Contact result = service.insertImportedContact(request);
+
+        assertSame(savedContact, result);
+        verifyNoInteractions(eventRecorder);
     }
 
     @Test
@@ -72,8 +90,9 @@ class ContactCrudServiceTest {
                 new ContactCreateRequest("Robert", "Smith", "new@example.com");
 
         Contact savedContact = mock(Contact.class);
+        when(savedContact.getVersion()).thenReturn(EXISTING_CONTACT_VERSION + 1);
         when(repository.findById(id)).thenReturn(Optional.of(existing));
-        when(repository.save(existing)).thenReturn(savedContact);
+        when(repository.saveAndFlush(existing)).thenReturn(savedContact);
 
         Contact result = service.updateContact(id, request, EXISTING_CONTACT_VERSION);
 
@@ -81,6 +100,23 @@ class ContactCrudServiceTest {
         assertEquals("Smith", existing.getLastName());
         assertEquals("new@example.com", existing.getEmail());
         assertSame(savedContact, result);
+        verify(eventRecorder).record(ContactEventType.CONTACT_UPDATED, savedContact);
+    }
+
+    @Test
+    void updateContactWhenVersionDoesNotChangeRecordsNoEvent() {
+        long id = 42L;
+        Contact existing = new Contact("Bob", "Dole", "bob@example.com", EXISTING_CONTACT_VERSION);
+        ContactCreateRequest sameValues =
+                new ContactCreateRequest("Bob", "Dole", "bob@example.com");
+
+        when(repository.findById(id)).thenReturn(Optional.of(existing));
+        // Hibernate leaves the version alone when nothing changed.
+        when(repository.saveAndFlush(existing)).thenReturn(existing);
+
+        service.updateContact(id, sameValues, EXISTING_CONTACT_VERSION);
+
+        verifyNoInteractions(eventRecorder);
     }
 
     @Test
@@ -93,7 +129,8 @@ class ContactCrudServiceTest {
         assertThrows(ContactNotFoundException.class,
                 () -> service.updateContact(id, request, EXISTING_CONTACT_VERSION));
 
-        verify(repository, never()).save(any(Contact.class));
+        verify(repository, never()).saveAndFlush(any(Contact.class));
+        verifyNoInteractions(eventRecorder);
     }
 
     @Test
@@ -112,7 +149,8 @@ class ContactCrudServiceTest {
         assertEquals("Bob", existing.getFirstName());
         assertEquals("Dole", existing.getLastName());
         assertEquals("old@example.com", existing.getEmail());
-        verify(repository, never()).save(any());
+        verify(repository, never()).saveAndFlush(any());
+        verifyNoInteractions(eventRecorder);
     }
 
     @Test
@@ -158,12 +196,12 @@ class ContactCrudServiceTest {
         Contact savedContact =
                 new Contact(firstName, lastName, "bob@example.com");
 
-        when(repository.save(any(Contact.class))).thenReturn(savedContact);
+        when(repository.saveAndFlush(any(Contact.class))).thenReturn(savedContact);
 
         Contact result = service.insertContact(request);
 
         assertSame(savedContact, result);
-        verify(repository).save(any(Contact.class));
+        verify(repository).saveAndFlush(any(Contact.class));
     }
 
     private static Stream<ContactCreateRequest> requestsWithInvalidFields() {

@@ -4,7 +4,7 @@ Record Service is the Spring Boot API for storing and managing local contacts in
 
 It provides versioned contact CRUD, local pagination, and explicit imports from Salesforce and HubSpot. The separate [CRM Integration Service](https://github.com/integration-workbench/crm-integration-service) handles provider authentication and CRM requests.
 
-Imports currently create previously unlinked contacts. Ongoing synchronization and outbound CRM updates are planned.
+Imports currently create previously unlinked contacts. Creating or editing a contact through the API also saves a contact event in the `outbox_events` table, in the same transaction (imports and saves that change nothing create no event). Sending these events to Kafka, ongoing synchronization and outbound CRM updates are planned.
 
 ## Local setup
 
