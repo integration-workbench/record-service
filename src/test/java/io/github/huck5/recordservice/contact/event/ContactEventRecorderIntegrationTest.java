@@ -28,6 +28,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import static io.github.huck5.recordservice.support.ContactImportFixtures.contact;
 import static org.junit.jupiter.api.Assertions.*;
@@ -104,6 +105,30 @@ class ContactEventRecorderIntegrationTest {
         assertTrue(json.get("contact").get("lastName").isNull());
         // Times are ISO-8601 text, not a number.
         assertTrue(json.get("occurredAt").toString().startsWith("\""));
+    }
+
+    /**
+     * Readers depend on these exact strings, so a renamed Java enum constant must fail here. The other
+     * tests read the JSON back into ContactEvent, which would pass with any value.
+     */
+    @Test
+    void payloadUsesTheAgreedEnumValues() {
+        Contact original = crudService.insertContact(new ContactCreateRequest("Ada", null, "ada@example.com"));
+        assertEquals("CONTACT_CREATED", jsonMapper.readTree(onlyOutboxRow().getPayload()).get("type").asString());
+
+        links.saveAndFlush(new CrmContactLink(connections.findByCrmSource(CrmSource.SALESFORCE).orElseThrow(),
+                original, "sf-1", TEST_IMPORT_ID));
+        links.saveAndFlush(new CrmContactLink(connections.findByCrmSource(CrmSource.HUBSPOT).orElseThrow(),
+                original, "hs-1", TEST_IMPORT_ID));
+        outbox.deleteAllInBatch();
+        crudService.updateContact(original.getId(),
+                new ContactCreateRequest("Ada", "Lovelace", "ada@example.com"), original.getVersion());
+
+        JsonNode json = jsonMapper.readTree(onlyOutboxRow().getPayload());
+        assertEquals("CONTACT_UPDATED", json.get("type").asString());
+        Set<String> sources = new HashSet<>();
+        json.get("crmLinks").forEach(link -> sources.add(link.get("source").asString()));
+        assertEquals(Set.of("SALESFORCE", "HUBSPOT"), sources);
     }
 
     @Test
