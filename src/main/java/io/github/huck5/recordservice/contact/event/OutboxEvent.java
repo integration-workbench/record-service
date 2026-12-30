@@ -53,6 +53,11 @@ public class OutboxEvent {
         this.createdAt = createdAt;
     }
 
+    public void markPublished() {
+        this.status = OutboxStatus.PUBLISHED;
+        this.publishedAt = Instant.now();
+    }
+
     public Long getId() {
         return id;
     }
